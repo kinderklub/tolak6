@@ -1,0 +1,1209 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Kinder Klub Math Space - Pengurangan</title>
+  
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  
+  <!-- Google Fonts: Quicksand -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Quicksand:wght@400;600;700;900&display=swap" rel="stylesheet">
+
+  <!-- React & Babel CDNs to run JSX in browser -->
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <!-- Firebase Legacy/Compat CDNs -->
+  <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
+
+  <style>
+    body {
+      font-family: 'Quicksand', sans-serif;
+    }
+  </style>
+</head>
+<body class="bg-neutral-900 text-neutral-800 min-h-screen selection:bg-pink-300">
+
+  <div id="root"></div>
+
+  <!-- React Code with Babel -->
+  <script type="text/babel">
+    const { useState, useEffect, useRef } = React;
+
+    // --- FIREBASE INITIALIZATION WITH SAFE FALLBACK ---
+    let firebaseConfig = {
+      apiKey: "", 
+      authDomain: "kinder-klub-math.firebaseapp.com",
+      projectId: "kinder-klub-math",
+      storageBucket: "kinder-klub-math.appspot.com",
+      messagingSenderId: "1234567890",
+      appId: "1:12345:web:12345"
+    };
+
+    let injectedAppId = 'kinder-klub-math-space';
+
+    try {
+      if (typeof __firebase_config !== 'undefined') {
+        firebaseConfig = JSON.parse(__firebase_config);
+      }
+      if (typeof __app_id !== 'undefined') {
+        injectedAppId = __app_id;
+      }
+    } catch (e) {
+      console.warn("Menggunakan konfigurasi Firebase default.");
+    }
+
+    // Initialize Firebase Compat
+    const app = firebase.initializeApp(firebaseConfig);
+    const auth = firebase.auth();
+    const db = firebase.firestore();
+
+    // --- AUDIO EFFECTS UTILITY ---
+    const playSound = (type) => {
+      try {
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (type === 'correct') {
+          const osc1 = audioCtx.createOscillator();
+          const osc2 = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          
+          osc1.type = 'triangle';
+          osc2.type = 'sine';
+          
+          osc1.frequency.setValueAtTime(523.25, audioCtx.currentTime); 
+          osc2.frequency.setValueAtTime(659.25, audioCtx.currentTime); 
+          osc1.frequency.setValueAtTime(783.99, audioCtx.currentTime + 0.15); 
+          osc2.frequency.setValueAtTime(1046.50, audioCtx.currentTime + 0.15); 
+          
+          gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.4);
+          
+          osc1.connect(gain);
+          osc2.connect(gain);
+          gain.connect(audioCtx.destination);
+          
+          osc1.start();
+          osc2.start();
+          osc1.stop(audioCtx.currentTime + 0.45);
+          osc2.stop(audioCtx.currentTime + 0.45);
+        } else if (type === 'wrong') {
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(180, audioCtx.currentTime);
+          osc.frequency.linearRampToValueAtTime(80, audioCtx.currentTime + 0.35);
+          
+          gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.4);
+          
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          
+          osc.start();
+          osc.stop(audioCtx.currentTime + 0.45);
+        }
+      } catch (e) {
+        console.log("Audio konteks belum diaktifkan atau tidak didukung.");
+      }
+    };
+
+    // Visual elements for picture questions
+    const VISUAL_TEMPLATES = [
+      { name: 'Rockets', icon: '🚀', label: 'Roket Luar Angkasa' },
+      { name: 'Stars', icon: '⭐', label: 'Bintang Berkilau' },
+      { name: 'Planets', icon: '🪐', label: 'Planet Misterius' },
+      { name: 'Crystals', icon: '💎', label: 'Kristal Kosmik' },
+      { name: 'Cookies', icon: '🍪', label: 'Kue Alien' },
+      { name: 'Apples', icon: '🍎', label: 'Apel Hijau' },
+      { name: 'Aliens', icon: '👾', label: 'Teman Alien' }
+    ];
+
+    function App() {
+      const [user, setUser] = useState(null);
+      const [page, setPage] = useState('FRONT'); // 'FRONT', 'SETUP', 'GAME', 'SCOREBOARD'
+      
+      // Setup State
+      const [playerName, setPlayerName] = useState('');
+      const [familyCode, setFamilyCode] = useState('');
+      const [level, setLevel] = useState('Sedang'); // 'Mudah', 'Sedang', 'Pro'
+      const [questionCount, setQuestionCount] = useState(10);
+      const [mode, setMode] = useState('Biasa'); // 'Biasa', 'Tantangan'
+
+      // Gameplay State
+      const [questions, setQuestions] = useState([]);
+      const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
+      const [answersHistory, setAnswersHistory] = useState([]);
+      const [selectedOption, setSelectedOption] = useState(null);
+      const [proSelectedA, setProSelectedA] = useState(null);
+      const [proSelectedB, setProSelectedB] = useState(null);
+      
+      // Live Counters
+      const [correctCount, setCorrectCount] = useState(0);
+      const [incorrectCount, setIncorrectCount] = useState(0);
+      
+      // Timers
+      const [timeLeft, setTimeLeft] = useState(120);
+      const [isTimeUp, setIsTimeUp] = useState(false);
+      const timerRef = useRef(null);
+
+      // Cloud History
+      const [scoresList, setScoresList] = useState([]);
+      const [showHistoryModal, setShowHistoryModal] = useState(false);
+      const [historyCodeInput, setHistoryCodeInput] = useState('');
+
+      const tabColors = [
+        '#ff9933', // Orange
+        '#fad000', // Yellow
+        '#6accbc', // Teal
+        '#e05194', // Pink
+        '#ff8d85', // Coral
+        '#eb96eb', // Lavender
+        '#7ecc49'  // Light Green
+      ];
+
+      // Firebase Authentication
+      useEffect(() => {
+        auth.signInAnonymously()
+          .then((cred) => setUser(cred.user))
+          .catch((err) => console.error("Gagal masuk Firebase secara anonim", err));
+      }, []);
+
+      // Realtime Scores Hook
+      useEffect(() => {
+        if (!user) return;
+        const scoresCol = db.collection('artifacts').doc(injectedAppId).collection('public').doc('data').collection('scores');
+        const unsubscribe = scoresCol.onSnapshot((snapshot) => {
+          const list = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+          setScoresList(list);
+        }, (err) => console.log("Gagal memuat papan skor:", err));
+        return () => unsubscribe();
+      }, [user]);
+
+      // Timer Management
+      useEffect(() => {
+        if (page === 'GAME' && mode === 'Tantangan') {
+          setTimeLeft(120);
+          setIsTimeUp(false);
+          timerRef.current = setInterval(() => {
+            setTimeLeft((prev) => {
+              if (prev <= 1) {
+                clearInterval(timerRef.current);
+                setIsTimeUp(true);
+                return 0;
+              }
+              return prev - 1;
+            });
+          }, 1000);
+        }
+        return () => { if (timerRef.current) clearInterval(timerRef.current); };
+      }, [page, mode]);
+
+      useEffect(() => {
+        if (isTimeUp && page === 'GAME') {
+          finishGame();
+        }
+      }, [isTimeUp]);
+
+      // --- GENERATOR SOAL ---
+      const generateQuestionsList = (lvl, count) => {
+        const list = [];
+        for (let i = 0; i < count; i++) {
+          let qType = 'ayat';
+          if (lvl === 'Mudah') {
+            const types = ['ayat', 'lazim', 'gambar'];
+            qType = types[Math.floor(Math.random() * types.length)];
+          } else if (lvl === 'Sedang') {
+            const types = ['ayat', 'lazim', 'kosong', 'masalah'];
+            qType = types[Math.floor(Math.random() * types.length)];
+          } else {
+            qType = 'pro_double';
+          }
+
+          const visual = VISUAL_TEMPLATES[Math.floor(Math.random() * VISUAL_TEMPLATES.length)];
+
+          if (lvl === 'Mudah') {
+            if (qType === 'gambar') {
+              const num1 = Math.floor(Math.random() * 6) + 7;
+              const num2 = Math.floor(Math.random() * (num1 - 2)) + 2;
+              const correctAns = num1 - num2;
+              const options = generateOptions(correctAns, 4);
+              list.push({
+                id: i,
+                type: 'gambar',
+                num1,
+                num2,
+                visual,
+                questionText: `Pak Samad memiliki ${num1} ${visual.label}. Ia memberikan ${num2} kepada temannya. Berapa sisa yang dimilikinya sekarang?`,
+                correctAns,
+                options
+              });
+            } else if (qType === 'lazim') {
+              const num1 = Math.floor(Math.random() * 50000) + 30000;
+              const num2 = Math.floor(Math.random() * 20000) + 5000;
+              const correctAns = num1 - num2;
+              const options = generateOptions(correctAns, 4);
+              list.push({
+                id: i,
+                type: 'lazim',
+                num1,
+                num2,
+                questionText: "Selesaikan pengurangan bentuk susun di bawah ini:",
+                correctAns,
+                options
+              });
+            } else {
+              const num1 = Math.floor(Math.random() * 100000) + 100000;
+              const num2 = Math.floor(Math.random() * 80000) + 10000;
+              const correctAns = num1 - num2;
+              const options = generateOptions(correctAns, 4);
+              list.push({
+                id: i,
+                type: 'ayat',
+                questionText: `Hitunglah selisih antara ${num1.toLocaleString('id-ID')} dan ${num2.toLocaleString('id-ID')}.`,
+                correctAns,
+                options
+              });
+            }
+          } 
+          else if (lvl === 'Sedang') {
+            if (qType === 'kosong') {
+              const num1 = Math.floor(Math.random() * 500000) + 400000;
+              const correctAns = Math.floor(Math.random() * 200000) + 50000;
+              const resultNum = num1 - correctAns;
+              const options = generateOptions(correctAns, 4);
+              list.push({
+                id: i,
+                type: 'kosong',
+                num1,
+                resultNum,
+                questionText: `Cari nilai untuk mengisi tempat kosong:\n${num1.toLocaleString('id-ID')} - _________ = ${resultNum.toLocaleString('id-ID')}`,
+                correctAns,
+                options
+              });
+            } else if (qType === 'masalah') {
+              const num1 = Math.floor(Math.random() * 300000) + 600000;
+              const num2 = Math.floor(Math.random() * 200000) + 50000;
+              const correctAns = num1 - num2;
+              const options = generateOptions(correctAns, 4);
+              const scenarios = [
+                `Sebuah pabrik mainan memproduksi ${num1.toLocaleString('id-ID')} blok lego dalam setahun. Sebanyak ${num2.toLocaleString('id-ID')} blok lego telah terjual ke luar negeri. Berapa sisa lego yang belum terjual?`,
+                `Syarikat Kinder Klub memiliki ${num1.toLocaleString('id-ID')} kotak susu formula. Di wilayah utara, sebanyak ${num2.toLocaleString('id-ID')} kotak telah didistribusikan. Hitunglah sisa susu formula yang tersedia.`
+              ];
+              list.push({
+                id: i,
+                type: 'masalah',
+                questionText: scenarios[Math.floor(Math.random() * scenarios.length)],
+                correctAns,
+                options
+              });
+            } else if (qType === 'lazim') {
+              const num1 = (Math.random() * 500 + 400).toFixed(2);
+              const num2 = (Math.random() * 200 + 50).toFixed(2);
+              const correctAns = (parseFloat(num1) - parseFloat(num2)).toFixed(2);
+              const options = generateDecimalOptions(parseFloat(correctAns), 4);
+              list.push({
+                id: i,
+                type: 'lazim_decimal',
+                num1,
+                num2,
+                questionText: "Selesaikan pengurangan pecahan desimal di bawah ini:",
+                correctAns: parseFloat(correctAns),
+                options
+              });
+            } else {
+              const fractions = [
+                { text: '0.5 juta', value: 500000 },
+                { text: '0.25 juta', value: 250000 },
+                { text: '0.75 juta', value: 750000 },
+                { text: '1.2 juta', value: 1200000 }
+              ];
+              const choice = fractions[Math.floor(Math.random() * fractions.length)];
+              const num2 = Math.floor(Math.random() * 150000) + 50000;
+              const correctAns = choice.value - num2;
+              const options = generateOptions(correctAns, 4);
+              list.push({
+                id: i,
+                type: 'ayat',
+                questionText: `Kurangkan ${num2.toLocaleString('id-ID')} dari ${choice.text}.`,
+                correctAns,
+                options
+              });
+            }
+          } 
+          else {
+            // PRO LEVEL
+            const total = Math.floor(Math.random() * 400000) + 500000;
+            const correctA = Math.floor(Math.random() * 150000) + 100000;
+            const correctB = Math.floor(Math.random() * 150000) + 50000;
+            const target = total - correctA - correctB;
+
+            const optionsA = [correctA, correctA + 25000, correctA - 15000, correctA + 50000].sort(() => Math.random() - 0.5);
+            const optionsB = [correctB, correctB + 30000, correctB - 20000, correctB + 40000].sort(() => Math.random() - 0.5);
+
+            list.push({
+              id: i,
+              type: 'pro_double',
+              total,
+              target,
+              correctA,
+              correctB,
+              optionsA,
+              optionsB,
+              questionText: `Lengkapi persamaan matematika di bawah ini dengan memilih nilai A dan B yang tepat:\n\n ${total.toLocaleString('id-ID')} - [ A ] - [ B ] = ${target.toLocaleString('id-ID')}`
+            });
+          }
+        }
+        return list;
+      };
+
+      const generateOptions = (correctVal, size) => {
+        const opts = new Set();
+        opts.add(correctVal);
+        while (opts.size < size) {
+          const diff = (Math.floor(Math.random() * 5) + 1) * (Math.random() < 0.5 ? 100 : -100);
+          const val = correctVal + diff;
+          if (val > 0 && val !== correctVal) opts.add(val);
+        }
+        return Array.from(opts).sort(() => Math.random() - 0.5);
+      };
+
+      const generateDecimalOptions = (correctVal, size) => {
+        const opts = new Set();
+        opts.add(correctVal);
+        while (opts.size < size) {
+          const diff = parseFloat(((Math.floor(Math.random() * 10) + 1) * 0.1).toFixed(1));
+          const sign = Math.random() < 0.5 ? 1 : -1;
+          const val = parseFloat((correctVal + sign * diff).toFixed(2));
+          if (val > 0 && val !== correctVal) opts.add(val);
+        }
+        return Array.from(opts).sort(() => Math.random() - 0.5);
+      };
+
+      // --- FLOW HANDLERS ---
+      const proceedToSetup = () => {
+        if (!playerName.trim()) {
+          alert("Silakan masukkan namamu terlebih dahulu untuk memulai petualangan!");
+          return;
+        }
+        setPage('SETUP');
+      };
+
+      const startGame = () => {
+        setCorrectCount(0);
+        setIncorrectCount(0);
+        setCurrentQuestionIndex(0);
+        setSelectedOption(null);
+        setProSelectedA(null);
+        setProSelectedB(null);
+        setAnswersHistory([]);
+
+        const generated = generateQuestionsList(level, questionCount);
+        setQuestions(generated);
+        setPage('GAME');
+      };
+
+      const handleBackToMain = () => {
+        if (timerRef.current) clearInterval(timerRef.current);
+        setPage('FRONT');
+      };
+
+      const handleBackToSetup = () => {
+        if (timerRef.current) clearInterval(timerRef.current);
+        setPage('SETUP');
+      };
+
+      const handleAnswerSelection = (option) => {
+        setSelectedOption(option);
+      };
+
+      const submitNormalAnswer = () => {
+        if (selectedOption === null) return;
+        const currentQ = questions[currentQuestionIndex];
+        const isCorrect = selectedOption === currentQ.correctAns;
+
+        if (isCorrect) {
+          playSound('correct');
+          setCorrectCount(prev => prev + 1);
+        } else {
+          playSound('wrong');
+          setIncorrectCount(prev => prev + 1);
+        }
+
+        const updatedHistory = [...answersHistory, {
+          questionId: currentQ.id,
+          questionText: currentQ.questionText,
+          num1: currentQ.num1,
+          num2: currentQ.num2,
+          type: currentQ.type,
+          selected: selectedOption,
+          correctAnswer: currentQ.correctAns,
+          isCorrect
+        }];
+        setAnswersHistory(updatedHistory);
+
+        if (currentQuestionIndex + 1 < questions.length) {
+          setCurrentQuestionIndex(prev => prev + 1);
+          setSelectedOption(null);
+        } else {
+          finishGame(updatedHistory);
+        }
+      };
+
+      const submitProAnswer = () => {
+        if (proSelectedA === null || proSelectedB === null) return;
+        const currentQ = questions[currentQuestionIndex];
+        const isCorrect = proSelectedA === currentQ.correctA && proSelectedB === currentQ.correctB;
+
+        if (isCorrect) {
+          playSound('correct');
+          setCorrectCount(prev => prev + 1);
+        } else {
+          playSound('wrong');
+          setIncorrectCount(prev => prev + 1);
+        }
+
+        const updatedHistory = [...answersHistory, {
+          questionId: currentQ.id,
+          questionText: currentQ.questionText,
+          total: currentQ.total,
+          target: currentQ.target,
+          type: currentQ.type,
+          selectedA: proSelectedA,
+          selectedB: proSelectedB,
+          correctA: currentQ.correctA,
+          correctB: currentQ.correctB,
+          isCorrect
+        }];
+        setAnswersHistory(updatedHistory);
+
+        if (currentQuestionIndex + 1 < questions.length) {
+          setCurrentQuestionIndex(prev => prev + 1);
+          setProSelectedA(null);
+          setProSelectedB(null);
+        } else {
+          finishGame(updatedHistory);
+        }
+      };
+
+      const finishGame = async (finalHistory = answersHistory) => {
+        if (timerRef.current) clearInterval(timerRef.current);
+        setPage('SCOREBOARD');
+
+        const totalQ = questions.length;
+        const finalCorrect = finalHistory.filter(h => h.isCorrect).length;
+        const scorePct = Math.round((finalCorrect / totalQ) * 100);
+
+        if (user) {
+          try {
+            const cleanFamilyCode = familyCode ? familyCode.toUpperCase().trim() : 'PUBLIC-KINDER';
+            const scoresCol = db.collection('artifacts').doc(injectedAppId).collection('public').doc('data').collection('scores');
+            await scoresCol.add({
+              playerName: playerName || 'Pemain Misterius',
+              familyCode: cleanFamilyCode,
+              correctCount: finalCorrect,
+              totalQuestions: totalQ,
+              scorePercentage: scorePct,
+              level,
+              mode,
+              timestamp: new Date().toISOString()
+            });
+          } catch (err) {
+            console.error("Gagal menyimpan skor ke cloud:", err);
+          }
+        }
+      };
+
+      const getAlternatingColor = (index) => {
+        return tabColors[index % tabColors.length];
+      };
+
+      const getFilteredHistory = (code) => {
+        if (!code) return [];
+        return scoresList
+          .filter(item => item.familyCode === code.toUpperCase().trim())
+          .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+      };
+
+      return (
+        <div className="min-h-screen bg-neutral-900 flex flex-col font-sans text-neutral-800 antialiased">
+          
+          {/* HEADER BAR */}
+          <header className="bg-white border-b-4 border-neutral-200 px-6 py-4 flex justify-between items-center z-10">
+            <div className="flex items-center space-x-3">
+              <div className="bg-emerald-400 p-2 rounded-xl text-white font-bold text-xl shadow-md transform -rotate-3">
+                👽 KK
+              </div>
+              <span className="text-xl sm:text-2xl font-black tracking-tight text-neutral-900">
+                KINDER <span className="text-pink-500">KLUB</span> MATH SPACE
+              </span>
+            </div>
+            <div>
+              <button 
+                onClick={() => {
+                  setHistoryCodeInput(familyCode || 'KINDER-CLUB');
+                  setShowHistoryModal(true);
+                }} 
+                className="bg-purple-500 text-white px-3 sm:px-4 py-2 rounded-2xl font-extrabold hover:bg-purple-600 transition-all border-b-4 border-purple-700 active:border-b-0 active:translate-y-1 text-xs sm:text-sm shadow-md flex items-center gap-2"
+              >
+                📊 Skor Keluarga
+              </button>
+            </div>
+          </header>
+
+          {/* MAIN PAGE MANAGER */}
+          <main className="flex-1 flex flex-col items-center justify-center p-4">
+            
+            {/* PAGE 1: FRONT PAGE */}
+            {page === 'FRONT' && (
+              <div className="w-full max-w-4xl grid grid-cols-1 md:grid-cols-12 gap-6 items-stretch">
+                
+                {/* Mascot Left Panel */}
+                <div className="md:col-span-5 rounded-3xl p-6 flex flex-col justify-between items-center text-center shadow-xl border-4 border-neutral-200" style={{ backgroundColor: '#c9db74' }}>
+                  
+                  {/* Bubble Talk */}
+                  <div className="bg-white text-neutral-900 font-extrabold p-4 rounded-2xl relative shadow-md border-2 border-neutral-300 max-w-xs animate-bounce mb-4 text-sm md:text-base">
+                    "Hai teman! Masukkan namamu dan mari kita meluncur ke misi petualangan Pengurangan!"
+                    <div className="absolute w-4 h-4 bg-white border-r-2 border-b-2 border-neutral-300 rotate-45 left-1/2 -bottom-2 -translate-x-1/2"></div>
+                  </div>
+
+                  {/* Mascot SVG Vector */}
+                  <div className="w-full max-w-[280px] h-[280px]">
+                    <svg viewBox="0 0 400 400" className="w-full h-full drop-shadow-lg">
+                      <style>
+                        {`
+                          @keyframes float {
+                            0% { transform: translateY(0px); }
+                            50% { transform: translateY(-12px); }
+                            100% { transform: translateY(0px); }
+                          }
+                          @keyframes wave {
+                            0% { transform: rotate(0deg); }
+                            50% { transform: rotate(-20deg); }
+                            100% { transform: rotate(0deg); }
+                          }
+                          .alien-ship { animation: float 4s ease-in-out infinite; }
+                          .alien-arm { animation: wave 1.8s ease-in-out infinite; transform-origin: 120px 160px; }
+                        `}
+                      </style>
+                      <g className="alien-ship">
+                        <path d="M 120 180 A 80 80 0 0 1 280 180 Z" fill="#b0e0e6" opacity="0.6" stroke="#5ca2b0" strokeWidth="4"/>
+                        <path d="M 130 290 L 100 350 A 10 10 0 0 0 118 358 L 145 300 Z" fill="#6ba7ba" stroke="#3d6c7d" strokeWidth="4"/>
+                        <path d="M 270 290 L 300 350 A 10 10 0 0 1 282 358 L 255 300 Z" fill="#6ba7ba" stroke="#3d6c7d" strokeWidth="4"/>
+                        <path d="M 200 295 L 200 375 A 10 10 0 0 1 185 375 L 185 295 Z" fill="#6ba7ba" stroke="#3d6c7d" strokeWidth="4"/>
+                        <circle cx="200" cy="170" r="65" fill="#a0d86c" stroke="#5b8f2d" strokeWidth="5" />
+                        <path d="M 160 115 Q 150 75 160 75" fill="none" stroke="#5b8f2d" strokeWidth="8" strokeLinecap="round" />
+                        <circle cx="160" cy="70" r="12" fill="#a0d86c" stroke="#5b8f2d" strokeWidth="4" />
+                        <path d="M 240 115 Q 250 75 240 75" fill="none" stroke="#5b8f2d" strokeWidth="8" strokeLinecap="round" />
+                        <circle cx="240" cy="70" r="12" fill="#a0d86c" stroke="#5b8f2d" strokeWidth="4" />
+                        <circle cx="165" cy="160" r="15" fill="#2d3748" />
+                        <circle cx="160" cy="155" r="5" fill="#ffffff" />
+                        <circle cx="235" cy="160" r="15" fill="#2d3748" />
+                        <circle cx="230" cy="155" r="5" fill="#ffffff" />
+                        <ellipse cx="145" cy="175" rx="8" ry="5" fill="#ff8d85" opacity="0.8" />
+                        <ellipse cx="255" cy="175" rx="8" ry="5" fill="#ff8d85" opacity="0.8" />
+                        <path d="M 190 180 Q 200 195 210 180" fill="none" stroke="#2d3748" strokeWidth="5" strokeLinecap="round" />
+                        <g className="alien-arm">
+                          <path d="M 140 170 Q 100 150 110 130" fill="none" stroke="#a0d86c" strokeWidth="18" strokeLinecap="round" />
+                          <circle cx="103" cy="120" r="8" fill="#a0d86c" />
+                          <circle cx="115" cy="118" r="8" fill="#a0d86c" />
+                          <circle cx="125" cy="122" r="8" fill="#a0d86c" />
+                        </g>
+                        <path d="M 255 180 Q 280 205 275 220" fill="none" stroke="#a0d86c" strokeWidth="16" strokeLinecap="round" />
+                        <ellipse cx="200" cy="245" rx="175" ry="55" fill="#e05194" stroke="#8c2354" strokeWidth="5" />
+                        <ellipse cx="200" cy="235" rx="155" ry="40" fill="#fca5a5" stroke="#f43f5e" strokeWidth="3" opacity="0.5" />
+                        <path d="M 25 245 A 175 55 0 0 0 375 245 Z" fill="#eb96eb" stroke="#a248a2" strokeWidth="3" opacity="0.4" />
+                        <ellipse cx="200" cy="250" rx="175" ry="25" fill="#6accbc" opacity="0.3" />
+                        <circle cx="70" cy="245" r="12" fill="#fad000" stroke="#b59400" strokeWidth="3" />
+                        <circle cx="130" cy="260" r="14" fill="#fad000" stroke="#b59400" strokeWidth="3" />
+                        <circle cx="200" cy="265" r="16" fill="#fad000" stroke="#b59400" strokeWidth="3" />
+                        <circle cx="270" cy="260" r="14" fill="#fad000" stroke="#b59400" strokeWidth="3" />
+                        <circle cx="330" cy="245" r="12" fill="#fad000" stroke="#b59400" strokeWidth="3" />
+                        <path d="M 120 180 A 80 80 0 0 1 280 180 Z" fill="none" stroke="#ffffff" strokeWidth="4" opacity="0.3"/>
+                        <ellipse cx="145" cy="130" rx="10" ry="25" fill="#ffffff" opacity="0.4" transform="rotate(-20, 145, 130)" />
+                      </g>
+                    </svg>
+                  </div>
+
+                  <div className="font-black text-neutral-900 mt-2 tracking-wide text-lg">
+                    Alien Angkasa Kinder Klub
+                  </div>
+                </div>
+
+                {/* Right Panel Config */}
+                <div className="md:col-span-7 bg-white rounded-3xl p-8 shadow-xl border-4 border-neutral-200 flex flex-col justify-between">
+                  <div>
+                    <h2 className="text-3xl font-black text-neutral-900 mb-2">Petualangan Matematika! 🚀</h2>
+                    <p className="text-neutral-500 font-bold mb-6">Mulai perjalanan seru mengasah otak dengan game interaktif Duolingo style.</p>
+                    
+                    {/* Player Name */}
+                    <div className="mb-6">
+                      <label className="block text-neutral-700 font-extrabold text-sm mb-2">Nama Pemain:</label>
+                      <input 
+                        type="text" 
+                        value={playerName}
+                        onChange={(e) => setPlayerName(e.target.value)}
+                        placeholder="Masukkan namamu..."
+                        maxLength={15}
+                        className="w-full bg-neutral-100 border-4 border-neutral-200 rounded-2xl px-4 py-3 text-lg font-bold focus:outline-none focus:border-emerald-400 transition-colors"
+                      />
+                    </div>
+
+                    {/* Family Code */}
+                    <div className="mb-6">
+                      <label className="block text-neutral-700 font-extrabold text-sm mb-2">
+                        Kode Keluarga (opsional):
+                      </label>
+                      <p className="text-xs text-neutral-500 font-medium mb-2">
+                        Masukkan kode keluarga unik (Contoh: KELUARGA-DANISH) di berbagai perangkat berbeda untuk mencatat riwayat bermain anak Anda.
+                      </p>
+                      <input 
+                        type="text" 
+                        value={familyCode}
+                        onChange={(e) => setFamilyCode(e.target.value)}
+                        placeholder="Contoh: SANI-CLUB"
+                        className="w-full bg-neutral-100 border-4 border-neutral-200 rounded-2xl px-4 py-3 text-lg font-bold focus:outline-none focus:border-emerald-400 uppercase transition-colors"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Proceed Button */}
+                  <button
+                    type="button"
+                    onClick={proceedToSetup}
+                    className="w-full bg-[#7ecc49] text-white py-4 rounded-2xl font-black text-2xl border-b-8 border-[#5a9c2c] active:border-b-0 active:translate-y-2 transition-all duration-75 shadow-lg hover:bg-[#8ade54] tracking-wide"
+                  >
+                    Selanjutnya ➡️
+                  </button>
+                </div>
+
+              </div>
+            )}
+
+            {/* PAGE 2: SETUP GAME */}
+            {page === 'SETUP' && (
+              <div className="w-full max-w-2xl bg-white rounded-3xl p-6 sm:p-8 shadow-2xl border-4 border-neutral-200 flex flex-col justify-between">
+                <div>
+                  <button
+                    onClick={handleBackToMain}
+                    className="bg-neutral-100 text-neutral-700 px-4 py-2 rounded-2xl font-extrabold border-b-4 border-neutral-300 active:border-b-0 active:translate-y-1 hover:bg-neutral-200 transition-all text-xs mb-6 inline-flex items-center space-x-1"
+                  >
+                    <span>⬅️ Kembali</span>
+                  </button>
+
+                  <h2 className="text-3xl font-black text-neutral-900 mb-2">Konfigurasi Misi 🎮</h2>
+                  <p className="text-neutral-500 font-bold mb-6">Halo {playerName}! Silakan tentukan tingkat kesulitan dan jenis permainanmu.</p>
+
+                  {/* Tingkat Kesulitan */}
+                  <div className="mb-6">
+                    <label className="block text-neutral-700 font-extrabold text-sm mb-3">Tingkat Permainan:</label>
+                    <div className="grid grid-cols-3 gap-3">
+                      {['Mudah', 'Sedang', 'Pro'].map((lvl) => {
+                        const isActive = level === lvl;
+                        const activeColors = {
+                          Mudah: 'bg-[#7ecc49] text-white border-[#5a9c2c]',
+                          Sedang: 'bg-[#fad000] text-neutral-900 border-[#c29e00]',
+                          Pro: 'bg-[#e05194] text-white border-[#ac336a]'
+                        };
+                        return (
+                          <button
+                            key={lvl}
+                            type="button"
+                            onClick={() => setLevel(lvl)}
+                            className={`py-3 rounded-2xl font-black border-b-4 transition-all ${
+                              isActive 
+                                ? `${activeColors[lvl]} scale-105 shadow-md` 
+                                : 'bg-neutral-100 text-neutral-600 border-neutral-300 hover:bg-neutral-200'
+                            }`}
+                          >
+                            {lvl}
+                            {lvl === 'Pro' && ' 🔥'}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Jumlah Soal */}
+                  <div className="mb-6">
+                    <label className="block text-neutral-700 font-extrabold text-sm mb-3">Jumlah Soal:</label>
+                    <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                      {[10, 25, 50, 60, 80, 100].map((num) => {
+                        const isActive = questionCount === num;
+                        return (
+                          <button
+                            key={num}
+                            type="button"
+                            onClick={() => setQuestionCount(num)}
+                            className={`py-2 rounded-xl font-bold border-b-4 transition-all ${
+                              isActive 
+                                ? 'bg-neutral-900 text-white border-neutral-700' 
+                                : 'bg-neutral-100 text-neutral-600 border-neutral-300 hover:bg-neutral-200'
+                            }`}
+                          >
+                            {num}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Modus Permainan */}
+                  <div className="mb-6">
+                    <label className="block text-neutral-700 font-extrabold text-sm mb-3">Modus Misi:</label>
+                    <div className="grid grid-cols-2 gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setMode('Biasa')}
+                        className={`py-3 rounded-2xl font-black border-b-4 flex items-center justify-center space-x-2 transition-all ${
+                          mode === 'Biasa'
+                            ? 'bg-[#6accbc] text-white border-[#3d9183]'
+                            : 'bg-neutral-100 text-neutral-600 border-neutral-300 hover:bg-neutral-200'
+                        }`}
+                      >
+                        <span>😊 Santai / Biasa</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMode('Tantangan')}
+                        className={`py-3 rounded-2xl font-black border-b-4 flex items-center justify-center space-x-2 transition-all ${
+                          mode === 'Tantangan'
+                            ? 'bg-[#ff8d85] text-white border-[#cc5d56]'
+                            : 'bg-neutral-100 text-neutral-600 border-neutral-300 hover:bg-neutral-200'
+                        }`}
+                      >
+                        <span>⏱️ Tantangan (2 Minit)</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={startGame}
+                  className="w-full bg-[#7ecc49] text-white py-4 rounded-2xl font-black text-2xl border-b-8 border-[#5a9c2c] active:border-b-0 active:translate-y-2 transition-all duration-75 shadow-lg hover:bg-[#8ade54] tracking-wide"
+                >
+                  Mulai Bermain! 🚀
+                </button>
+              </div>
+            )}
+
+            {/* PAGE 3: GAMEPLAY SCREEN */}
+            {page === 'GAME' && questions.length > 0 && (
+              <div className="w-full max-w-4xl bg-white rounded-3xl p-6 sm:p-8 shadow-2xl border-4 border-neutral-200 flex flex-col relative">
+                
+                {/* Upper bar */}
+                <div className="flex justify-between items-center mb-6">
+                  <button
+                    onClick={handleBackToSetup}
+                    className="bg-neutral-100 text-neutral-700 px-4 py-2 rounded-2xl font-extrabold border-b-4 border-neutral-300 active:border-b-0 active:translate-y-1 hover:bg-neutral-200 transition-all text-xs flex items-center space-x-1"
+                  >
+                    <span>⬅️ Ubah Setup</span>
+                  </button>
+
+                  <div className="flex items-center space-x-3">
+                    {mode === 'Tantangan' && (
+                      <div className={`px-3 py-1.5 rounded-2xl font-black text-white text-xs sm:text-sm flex items-center space-x-2 ${timeLeft < 20 ? 'bg-red-500 animate-pulse' : 'bg-[#ff8d85]'}`}>
+                        <span>⏱️ Sisa Waktu:</span>
+                        <span className="text-sm sm:text-base font-black">{Math.floor(timeLeft / 60)}:{(timeLeft % 60).toString().padStart(2, '0')}</span>
+                      </div>
+                    )}
+                    <div className="bg-pink-100 text-pink-600 px-3 py-1.5 rounded-2xl font-black text-xs uppercase tracking-wider">
+                      Tingkat: {level}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Progress Indicators */}
+                <div className="mb-6">
+                  <div className="flex justify-between items-center text-xs font-bold text-neutral-500 mb-2">
+                    <span>Soal {currentQuestionIndex + 1} dari {questions.length}</span>
+                    <span className="text-emerald-600 font-extrabold">Progress</span>
+                  </div>
+                  
+                  <div className="w-full bg-neutral-100 rounded-full h-5 p-1 overflow-hidden border border-neutral-200 flex items-center">
+                    <div 
+                      className="bg-gradient-to-r from-emerald-400 to-[#7ecc49] h-full rounded-full transition-all duration-300"
+                      style={{ width: `${((currentQuestionIndex) / questions.length) * 100}%` }}
+                    ></div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1 mt-2">
+                    {questions.map((q, idx) => {
+                      let bgColor = 'bg-neutral-200';
+                      let borderCol = 'border-neutral-300';
+                      if (idx === currentQuestionIndex) {
+                        bgColor = 'bg-[#fad000]';
+                        borderCol = 'border-[#c29e00]';
+                      } else if (answersHistory[idx]) {
+                        bgColor = answersHistory[idx].isCorrect ? 'bg-[#7ecc49]' : 'bg-[#ff8d85]';
+                        borderCol = answersHistory[idx].isCorrect ? 'border-[#5a9c2c]' : 'border-[#cc5d56]';
+                      }
+                      return (
+                        <div key={idx} className={`w-4 h-4 rounded-full border-b-2 ${bgColor} ${borderCol}`} />
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Live Score Display */}
+                <div className="grid grid-cols-2 gap-4 mb-6 bg-neutral-50 p-4 rounded-2xl border-2 border-neutral-100">
+                  <div className="flex items-center space-x-3 justify-center">
+                    <span className="text-2xl animate-bounce">✅</span>
+                    <div>
+                      <div className="text-xs text-neutral-400 font-bold">Benar</div>
+                      <div className="text-xl font-black text-emerald-600 transition-all">{correctCount}</div>
+                    </div>
+                  </div>
+                  <div className="flex items-center space-x-3 justify-center">
+                    <span className="text-2xl animate-bounce">❌</span>
+                    <div>
+                      <div className="text-xs text-neutral-400 font-bold">Salah</div>
+                      <div className="text-xl font-black text-rose-500 transition-all">{incorrectCount}</div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* QUESTION WRAPPER BOX */}
+                <div className="bg-neutral-50 rounded-3xl p-6 sm:p-8 border-4 border-neutral-200 mb-6 flex-1 flex flex-col justify-center min-h-[220px]">
+                  
+                  {/* Type 1: Graphic / Gambar */}
+                  {questions[currentQuestionIndex].type === 'gambar' && (
+                    <div className="flex flex-col items-center">
+                      <p className="text-neutral-700 font-bold text-center text-lg mb-4">
+                        {questions[currentQuestionIndex].questionText}
+                      </p>
+                      <div className="bg-white p-4 rounded-2xl border-2 border-neutral-200 shadow-inner w-full flex flex-wrap justify-center gap-3 mb-6 max-w-md">
+                        {Array.from({ length: questions[currentQuestionIndex].num1 }).map((_, itemIdx) => {
+                          const isCrossed = itemIdx >= (questions[currentQuestionIndex].num1 - questions[currentQuestionIndex].num2);
+                          return (
+                            <div key={itemIdx} className="relative p-2 text-3xl select-none">
+                              <span>{questions[currentQuestionIndex].visual.icon}</span>
+                              {isCrossed && (
+                                <div className="absolute inset-0 flex items-center justify-center font-black text-red-500 text-4xl">❌</div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Type 2: Bentuk Susun (Lazim) */}
+                  {(questions[currentQuestionIndex].type === 'lazim' || questions[currentQuestionIndex].type === 'lazim_decimal') && (
+                    <div className="flex flex-col items-center">
+                      <p className="text-neutral-500 font-black text-sm mb-4 uppercase tracking-wider">
+                        {questions[currentQuestionIndex].questionText}
+                      </p>
+                      <div className="bg-white px-8 py-6 rounded-2xl border-4 border-neutral-200 font-mono text-2xl sm:text-3xl font-black text-neutral-800 shadow-md inline-block text-right">
+                        <div className="tracking-widest">{parseFloat(questions[currentQuestionIndex].num1).toLocaleString('id-ID', {minimumFractionDigits: questions[currentQuestionIndex].type === 'lazim_decimal' ? 2 : 0})}</div>
+                        <div className="border-b-4 border-neutral-900 pb-1 tracking-widest">
+                          <span className="float-left font-sans font-bold pr-4">-</span> 
+                          {parseFloat(questions[currentQuestionIndex].num2).toLocaleString('id-ID', {minimumFractionDigits: questions[currentQuestionIndex].type === 'lazim_decimal' ? 2 : 0})}
+                        </div>
+                        <div className="pt-2 text-emerald-600 font-bold animate-pulse">?</div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Type 3: Fill in the blank (Kotak) */}
+                  {questions[currentQuestionIndex].type === 'kosong' && (
+                    <div className="flex flex-col items-center text-center">
+                      <p className="text-neutral-500 font-black text-sm mb-4">Mencari Nilai Kosong</p>
+                      <div className="text-xl sm:text-2xl font-black text-neutral-800 leading-relaxed bg-white px-6 py-4 rounded-2xl border-2 border-neutral-200 shadow-sm max-w-lg">
+                        {questions[currentQuestionIndex].num1.toLocaleString('id-ID')} 
+                        <span className="text-rose-500 px-2">-</span>
+                        <span className="inline-block bg-pink-100 text-pink-600 px-4 py-1 rounded-xl border-2 border-dashed border-pink-400 text-lg font-black animate-pulse mx-2">
+                          KOTAK
+                        </span>
+                        <span className="text-neutral-600 px-2">=</span> 
+                        {questions[currentQuestionIndex].resultNum.toLocaleString('id-ID')}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Type 4: Standard Word Problem */}
+                  {(questions[currentQuestionIndex].type === 'ayat' || questions[currentQuestionIndex].type === 'masalah') && (
+                    <div className="text-center">
+                      <p className="text-lg sm:text-xl font-extrabold text-neutral-800 leading-relaxed max-w-2xl mx-auto whitespace-pre-line">
+                        {questions[currentQuestionIndex].questionText}
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Type 5: PRO LEVEL (Double selection columns A & B) */}
+                  {questions[currentQuestionIndex].type === 'pro_double' && (
+                    <div className="flex flex-col items-center">
+                      <div className="bg-pink-100 text-pink-700 px-4 py-1 rounded-full text-xs font-black uppercase mb-4 animate-bounce">
+                        🔥 TINGKAT PRO: ISI DUA NILAI KOSONG!
+                      </div>
+                      
+                      <div className="text-lg sm:text-xl font-black text-neutral-800 bg-white px-4 py-4 rounded-2xl border-2 border-neutral-200 shadow-sm w-full max-w-xl text-center mb-6">
+                        {questions[currentQuestionIndex].total.toLocaleString('id-ID')} - 
+                        <span className={`inline-block px-3 py-1 rounded-xl border-2 border-dashed mx-1 ${proSelectedA ? 'bg-orange-400 text-white' : 'bg-neutral-100 animate-pulse'}`}>
+                          {proSelectedA ? proSelectedA.toLocaleString('id-ID') : 'A'}
+                        </span> - 
+                        <span className={`inline-block px-3 py-1 rounded-xl border-2 border-dashed mx-1 ${proSelectedB ? 'bg-purple-500 text-white' : 'bg-neutral-100 animate-pulse'}`}>
+                          {proSelectedB ? proSelectedB.toLocaleString('id-ID') : 'B'}
+                        </span> = 
+                        <span className="text-emerald-600 font-extrabold"> {questions[currentQuestionIndex].target.toLocaleString('id-ID')}</span>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-4 w-full max-w-xl">
+                        {/* Lajur A */}
+                        <div className="bg-orange-50 p-3 rounded-2xl border-2 border-orange-100">
+                          <span className="block text-center text-xs font-black text-orange-600 mb-2">Nilai A</span>
+                          <div className="grid grid-cols-1 gap-2">
+                            {questions[currentQuestionIndex].optionsA.map((val) => (
+                              <button
+                                key={val}
+                                onClick={() => setProSelectedA(val)}
+                                className={`py-2 px-1 rounded-xl font-bold border-b-4 text-xs transition-all ${
+                                  proSelectedA === val ? 'bg-orange-500 text-white border-orange-700' : 'bg-white border-orange-200'
+                                }`}
+                              >
+                                {val.toLocaleString('id-ID')}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        {/* Lajur B */}
+                        <div className="bg-purple-50 p-3 rounded-2xl border-2 border-purple-100">
+                          <span className="block text-center text-xs font-black text-purple-600 mb-2">Nilai B</span>
+                          <div className="grid grid-cols-1 gap-2">
+                            {questions[currentQuestionIndex].optionsB.map((val) => (
+                              <button
+                                key={val}
+                                onClick={() => setProSelectedB(val)}
+                                className={`py-2 px-1 rounded-xl font-bold border-b-4 text-xs transition-all ${
+                                  proSelectedB === val ? 'bg-purple-500 text-white border-purple-700' : 'bg-white border-purple-200'
+                                }`}
+                              >
+                                {val.toLocaleString('id-ID')}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                </div>
+
+                {/* CHOICE BUTTONS (NORMAL) */}
+                {questions[currentQuestionIndex].type !== 'pro_double' ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
+                    {questions[currentQuestionIndex].options.map((option, oIdx) => {
+                      const isSelected = selectedOption === option;
+                      const customColor = getAlternatingColor(oIdx);
+                      return (
+                        <button
+                          key={oIdx}
+                          onClick={() => handleAnswerSelection(option)}
+                          style={{ 
+                            backgroundColor: isSelected ? '#10b981' : customColor,
+                            color: '#ffffff',
+                            borderColor: isSelected ? '#047857' : 'rgba(0,0,0,0.15)'
+                          }}
+                          className="py-4 px-6 rounded-2xl font-black text-lg border-b-4 active:border-b-0 active:translate-y-1 transition-all shadow-md flex justify-between items-center"
+                        >
+                          <span>{option.toLocaleString('id-ID')}</span>
+                          {isSelected && <span className="text-xl animate-ping">✨</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : null}
+
+                {/* ACTION SUBMIT */}
+                <div className="flex justify-end">
+                  {questions[currentQuestionIndex].type === 'pro_double' ? (
+                    <button
+                      type="button"
+                      disabled={proSelectedA === null || proSelectedB === null}
+                      onClick={submitProAnswer}
+                      className={`w-full sm:w-auto px-10 py-4 rounded-2xl font-black text-lg border-b-4 transition-all ${
+                        proSelectedA !== null && proSelectedB !== null
+                          ? 'bg-[#7ecc49] text-white border-[#5a9c2c] active:border-b-0 active:translate-y-1'
+                          : 'bg-neutral-200 text-neutral-400 border-neutral-300'
+                      }`}
+                    >
+                      Kirim & Semak! 🚀
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={selectedOption === null}
+                      onClick={submitNormalAnswer}
+                      className={`w-full sm:w-auto px-10 py-4 rounded-2xl font-black text-lg border-b-4 transition-all ${
+                        selectedOption !== null
+                          ? 'bg-[#7ecc49] text-white border-[#5a9c2c] active:border-b-0 active:translate-y-1'
+                          : 'bg-neutral-200 text-neutral-400 border-neutral-300'
+                      }`}
+                    >
+                      Kirim Jawaban ➡️
+                    </button>
+                  )}
+                </div>
+
+              </div>
+            )}
+
+            {/* PAGE 4: FINAL SCOREBOARD */}
+            {page === 'SCOREBOARD' && (
+              <div className="w-full max-w-4xl bg-white rounded-3xl p-6 sm:p-8 shadow-2xl border-4 border-neutral-200 flex flex-col">
+                
+                <div className="text-center bg-[#c9db74] rounded-2xl p-6 mb-8 border-4 border-neutral-200">
+                  <span className="text-5xl animate-bounce inline-block">🚀</span>
+                  <h2 className="text-3xl font-black text-neutral-900 mt-2">Misi Selesai, {playerName || 'Pahlawan'}!</h2>
+                  <p className="font-extrabold text-neutral-800 mt-1">Kamu luar biasa! Telah menyelesaikan {questions.length} tantangan pengurangan.</p>
+                  
+                  <div className="mt-4 inline-block bg-white px-8 py-3 rounded-full font-black text-neutral-900 text-2xl shadow-md border-2 border-neutral-300">
+                    Akurasi Nilai: <span className="text-pink-500">{Math.round((correctCount / questions.length) * 100)}%</span>
+                  </div>
+                </div>
+
+                {/* Score stats */}
+                <div className="grid grid-cols-3 gap-4 mb-8 text-center">
+                  <div className="bg-emerald-50 p-4 rounded-2xl border-2 border-emerald-100">
+                    <div className="text-2xl font-black text-emerald-600">{correctCount}</div>
+                    <div className="text-xs text-neutral-500 font-bold uppercase mt-1">Benar ✅</div>
+                  </div>
+                  <div className="bg-rose-50 p-4 rounded-2xl border-2 border-rose-100">
+                    <div className="text-2xl font-black text-rose-500">{incorrectCount}</div>
+                    <div className="text-xs text-neutral-500 font-bold uppercase mt-1">Salah ❌</div>
+                  </div>
+                  <div className="bg-blue-50 p-4 rounded-2xl border-2 border-blue-100">
+                    <div className="text-sm font-black text-blue-700 capitalize">{level}</div>
+                    <div className="text-xs text-neutral-500 font-bold uppercase mt-1">Tingkat</div>
+                  </div>
+                </div>
+
+                {/* ERROR DETAILED ANALYSIS */}
+                <div className="mb-8">
+                  <h3 className="text-xl font-black text-neutral-900 mb-4">🧐 Ulasan Setiap Soal & Jawaban</h3>
+                  <div className="space-y-4 max-h-[300px] overflow-y-auto pr-2 border-t-2 border-b-2 border-neutral-100 py-4">
+                    {answersHistory.map((item, idx) => (
+                      <div key={idx} className={`p-4 rounded-2xl border-2 flex flex-col md:flex-row justify-between items-start md:items-center gap-3 ${item.isCorrect ? 'bg-emerald-50 border-emerald-100' : 'bg-rose-50 border-rose-100'}`}>
+                        <div className="flex-1">
+                          <span className="text-xs font-black px-2 py-0.5 rounded-full bg-neutral-200 text-neutral-700">Soal {idx + 1}</span>
+                          <p className="text-sm font-bold text-neutral-800 mt-2 whitespace-pre-line">{item.questionText}</p>
+                        </div>
+                        <div className="text-right text-xs">
+                          {item.type === 'pro_double' ? (
+                            <>
+                              <div className="font-bold text-neutral-500">Pilihan Anda:</div>
+                              <div className="font-extrabold text-neutral-800">A: {item.selectedA?.toLocaleString('id-ID')}, B: {item.selectedB?.toLocaleString('id-ID')}</div>
+                              {!item.isCorrect && (
+                                <div className="mt-1 bg-white p-2 rounded border border-rose-200 text-rose-600 font-black">
+                                  Jawaban Benar: A: {item.correctA?.toLocaleString('id-ID')}, B: {item.correctB?.toLocaleString('id-ID')}
+                                </div>
+                              )}
+                            </>
+                          ) : (
+                            <>
+                              <div className="font-bold text-neutral-500">Pilihan Anda:</div>
+                              <div className="font-extrabold text-neutral-800">{item.selected?.toLocaleString('id-ID')}</div>
+                              {!item.isCorrect && (
+                                <div className="mt-1 bg-white p-1 rounded border border-rose-200 text-rose-600 font-black">
+                                  Jawaban Benar: {item.correctAnswer?.toLocaleString('id-ID')}
+                                </div>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-4">
+                  <button onClick={() => setPage('FRONT')} className="flex-1 bg-[#7ecc49] text-white py-4 rounded-2xl font-black text-xl border-b-4 border-[#5a9c2c] active:translate-y-1 hover:bg-[#8ade54] transition-all">
+                    🔄 Main Lagi
+                  </button>
+                  <button onClick={() => { setHistoryCodeInput(familyCode || 'KINDER-CLUB'); setShowHistoryModal(true); }} className="bg-purple-500 text-white px-8 py-4 rounded-2xl font-black text-xl border-b-4 border-purple-700 active:translate-y-1 hover:bg-purple-600 transition-all">
+                    📊 Riwayat Skor Keluarga
+                  </button>
+                </div>
+
+              </div>
+            )}
+
+          </main>
+
+          <footer className="bg-neutral-100 border-t-2 border-neutral-200 py-6 text-center text-xs font-bold text-neutral-500 mt-auto">
+            <p>🛸 Premium Education Game Suite • Operasi Pengurangan</p>
+            <p className="mt-1 text-neutral-400">Made by Kinder Klub</p>
+          </footer>
+
+          {/* FAMILY SCORES MODAL */}
+          {showHistoryModal && (
+            <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+              <div className="bg-white rounded-3xl w-full max-w-2xl border-4 border-neutral-300 shadow-2xl p-6 relative flex flex-col max-h-[85vh]">
+                <button onClick={() => setShowHistoryModal(false)} className="absolute top-4 right-4 bg-neutral-100 hover:bg-neutral-200 p-2 rounded-full font-black text-neutral-700 w-10 h-10 flex items-center justify-center border-b-2 border-neutral-300">✕</button>
+
+                <h3 className="text-2xl font-black text-neutral-900 mb-2">📋 Riwayat Papan Skor Keluarga</h3>
+                <p className="text-xs text-neutral-500 mb-6 font-bold leading-relaxed">Masukkan Kode Keluarga untuk menampilkan riwayat bermain anak-anak Anda secara langsung dari database awan.</p>
+
+                <div className="flex gap-2 mb-6">
+                  <input 
+                    type="text" 
+                    value={historyCodeInput}
+                    onChange={(e) => setHistoryCodeInput(e.target.value.toUpperCase())}
+                    placeholder="CONTOH: KELUARGA-DANISH"
+                    className="flex-1 bg-neutral-100 border-4 border-neutral-200 rounded-2xl px-4 py-3 font-bold text-lg uppercase"
+                  />
+                  <button onClick={() => setFamilyCode(historyCodeInput)} className="bg-purple-600 text-white px-6 py-3 rounded-2xl font-black border-b-4 border-purple-800 hover:bg-purple-700">Cari</button>
+                </div>
+
+                <div className="flex-1 overflow-y-auto pr-2">
+                  {getFilteredHistory(familyCode || historyCodeInput).length === 0 ? (
+                    <div className="text-center py-10 bg-neutral-50 rounded-2xl border border-dashed border-neutral-200">
+                      <span className="text-4xl">🛸</span>
+                      <p className="font-extrabold text-neutral-500 mt-2">Tidak ada data untuk kode "{familyCode || historyCodeInput}"</p>
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {getFilteredHistory(familyCode || historyCodeInput).map((score) => (
+                        <div key={score.id} className="bg-neutral-50 p-4 rounded-2xl border-2 border-neutral-100 flex justify-between items-center">
+                          <div>
+                            <div className="text-base font-extrabold text-neutral-800">👤 {score.playerName}</div>
+                            <div className="text-xs font-bold text-neutral-500 mt-1 flex gap-2">
+                              <span>🎯 Tingkat: {score.level}</span>
+                              <span>•</span>
+                              <span>🧩 Mode: {score.mode}</span>
+                            </div>
+                            <div className="text-[10px] text-neutral-400 font-bold mt-1">📅 Waktu: {new Date(score.timestamp).toLocaleString('id-ID')}</div>
+                          </div>
+                          <div className="text-right">
+                            <div className="text-lg font-black text-pink-500">{score.correctCount}/{score.totalQuestions} ({score.scorePercentage}%)</div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+              </div>
+            </div>
+          )}
+
+        </div>
+      );
+    }
+
+    // Render App
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
+
